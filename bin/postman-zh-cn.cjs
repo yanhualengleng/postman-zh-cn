@@ -120,23 +120,24 @@ function buildArchive(original) {
   return result;
 }
 
-function run() {
-  const args = process.argv.slice(2);
+function run(args = process.argv.slice(2)) {
   const options = { dry: false, restore: false };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--dry-run') options.dry = true;
     else if (args[i] === '--restore') options.restore = true;
     else if (args[i] === '--extract-only') options.extractOnly = true;
+    else if (args[i] === '--ensure-installed') options.ensureInstalled = true;
     else if (['--path', '--locale-dir', '--output'].includes(args[i]) && args[i + 1] && !args[i + 1].startsWith('--')) {
       const key = { '--path': 'path', '--locale-dir': 'localeDir', '--output': 'output' }[args[i]];
       options[key] = args[++i];
     }
     else if (args[i] === '--help' || args[i] === '-h') {
-      console.log('node bin/postman-zh-cn.cjs [--path <Postman/app-*/resources目录>] [--dry-run] [--restore] [--extract-only] [--locale-dir <官方英语JSON目录>] [--output <导出目录>]\nWindows 默认按版本号发现 LOCALAPPDATA/Postman 下最新 app-*；其他系统须 --path。');
+      console.log('node bin/postman-zh-cn.cjs [--path <Postman/app-*/resources目录>] [--dry-run] [--restore] [--extract-only] [--ensure-installed] [--locale-dir <官方英语JSON目录>] [--output <导出目录>]\nWindows 默认按版本号发现 LOCALAPPDATA/Postman 下最新 app-*；其他系统须 --path。');
       return;
     } else throw Error('未知参数或缺少参数值：' + args[i]);
   }
   if (options.restore && options.extractOnly) throw Error('--restore 不能与 --extract-only 同用');
+  if (options.ensureInstalled && (options.restore || options.extractOnly)) throw Error('--ensure-installed 不能与 --restore 或 --extract-only 同用');
   const defaultRoot = process.platform === 'win32' && process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Postman') : null;
   if (!options.path && !defaultRoot) throw Error('此环境请指定 --path');
   const resources = fs.realpathSync(resourcesAt(options.path || defaultRoot));
@@ -164,10 +165,27 @@ function run() {
   for (const item of [asar, runtime, backup, lock]) {
     if (fs.existsSync(item) && fs.lstatSync(item).isSymbolicLink()) throw Error('拒绝符号链接目标');
   }
-  if (!options.extractOnly && !options.dry) assertStopped();
+  if (!options.extractOnly && !options.dry && !options.ensureInstalled) assertStopped();
   const original = fs.readFileSync(asar);
   const originalHash = hash(original);
   const currentRuntime = treeHashes(runtime);
+  if (options.ensureInstalled) {
+    // Starting twice must never reinstall or refresh translations. Verify the recorded
+    // installation and its recovery copy before allowing even a running app to open.
+    if (fs.existsSync(backup)) {
+      const manifest = JSON.parse(fs.readFileSync(path.join(backup, 'manifest.json'), 'utf8'));
+      if (manifest.format !== 1 || originalHash !== manifest.patchedHash || !equal(currentRuntime, manifest.patchedRuntime)) {
+        throw Error('当前安装与备份记录不一致；未修改文件，请先检查或恢复');
+      }
+      if (hash(fs.readFileSync(path.join(backup, 'app.asar'))) !== manifest.originalHash ||
+          !equal(treeHashes(path.join(backup, 'runtime')), manifest.originalRuntime)) {
+        throw Error('备份校验失败；未修改文件，请保留原包和备份');
+      }
+      console.log('已汉化且备份校验通过，跳过安装。');
+      return { resources, skipped: true };
+    }
+    if (!options.dry) assertStopped();
+  }
   const version = path.basename(path.dirname(resources)).replace(/[^a-zA-Z0-9._-]/g, '_');
   const output = path.resolve(options.output || path.join(project, 'translations', 'missing', version));
   for (const protectedDirectory of [resources, path.join(project, 'runtime'), path.join(project, 'translations', 'custom'), path.join(project, '.git')]) {
@@ -283,5 +301,9 @@ function run() {
       }
     }
   }
+  return { resources, skipped: false };
 }
-try { run(); } catch (error) { console.error('错误：' + error.message); process.exitCode = 1; }
+if (require.main === module) {
+  try { run(); } catch (error) { console.error('错误：' + error.message); process.exitCode = 1; }
+}
+module.exports = { run, resourcesAt };
