@@ -94,13 +94,15 @@ function Install-PortableNode {
     }
 }
 
+$shortcutLaunch = $args.Count -gt 0 -and $args[0] -eq 'launch-shortcut'
 try {
-    if ($args.Count -lt 1 -or $args[0] -notin @('install', 'restore')) { throw 'Use install.bat or restore.bat.' }
-    $mode = $args[0]
+    if ($args.Count -lt 1 -or $args[0] -notin @('install', 'restore', 'launch', 'launch-shortcut')) { throw 'Use install.bat, restore.bat or launch.bat.' }
+    $mode = if ($shortcutLaunch) { 'launch' } else { $args[0] }
     [string[]] $cliArguments = @($args | Select-Object -Skip 1)
     if ($mode -eq 'restore') { $cliArguments = @('--restore') + $cliArguments }
     $project = Split-Path -Parent $PSScriptRoot
-    $cli = Join-Path $project 'bin/postman-zh-cn.cjs'
+    $cliName = if ($mode -eq 'launch') { 'bin/launch-postman.cjs' } else { 'bin/postman-zh-cn.cjs' }
+    $cli = Join-Path $project $cliName
     if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) { throw 'Missing CLI. Extract or clone the complete repository first.' }
     $node = $null
     $commands = @(Get-Command node.exe -CommandType Application -All -ErrorAction SilentlyContinue)
@@ -115,9 +117,13 @@ try {
     # Working directory is deliberately unchanged: relative user arguments keep their meaning.
     & $node $cli @cliArguments
     $result = $LASTEXITCODE
-    if ($result -ne 0) { Write-Host 'CLI failed. Postman was not closed automatically.' -ForegroundColor Red }
+    if ($result -ne 0) {
+        Write-Host 'CLI failed. Original package/backups are preserved. Postman was not closed automatically.' -ForegroundColor Red
+        if ($shortcutLaunch) { Read-Host 'Press Enter to close' | Out-Null }
+    }
     exit $result
 } catch {
     [Console]::Error.WriteLine('Launcher error: ' + $_.Exception.Message)
+    if ($shortcutLaunch) { Read-Host 'Press Enter to close' | Out-Null }
     exit 1
 }
