@@ -164,7 +164,7 @@ function run() {
   for (const item of [asar, runtime, backup, lock]) {
     if (fs.existsSync(item) && fs.lstatSync(item).isSymbolicLink()) throw Error('拒绝符号链接目标');
   }
-  if (!options.extractOnly) assertStopped();
+  if (!options.extractOnly && !options.dry) assertStopped();
   const original = fs.readFileSync(asar);
   const originalHash = hash(original);
   const currentRuntime = treeHashes(runtime);
